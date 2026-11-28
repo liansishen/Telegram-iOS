@@ -112,16 +112,24 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     }
     
     func updateNavigationItems() {
-        guard let layout = self.validLayout, layout.size.width < 360.0 else {
+        guard let layout = self.validLayout else {
             return
         }
-                
-        if self.inProgress {
-            let item = UIBarButtonItem(customDisplayNode: ProgressNavigationButtonNode(color: self.presentationData.theme.rootController.navigationBar.accentTextColor))
-            self.navigationItem.rightBarButtonItem = item
-        } else {
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Next, style: .done, target: self, action: #selector(self.nextPressed))
+        if layout.size.width < 360.0 {
+            if self.inProgress {
+                let item = UIBarButtonItem(customDisplayNode: ProgressNavigationButtonNode(color: self.presentationData.theme.rootController.navigationBar.accentTextColor))
+                self.navigationItem.rightBarButtonItem = item
+            } else {
+                self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Next, style: .done, target: self, action: #selector(self.nextPressed))
+            }
+        } else if self.account != nil {
+            let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+            self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: isChinese ? "扫码登录" : "QR Login", style: .plain, target: self, action: #selector(self.qrLoginPressed))
         }
+    }
+    
+    @objc private func qrLoginPressed() {
+        self.controllerNode.openQrLogin()
     }
     
     public func updateData(countryCode: Int32, countryName: String?, number: String) {

@@ -321,6 +321,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     private let phoneAndCountryNode: PhoneAndCountryNode
     private let contactSyncNode: ContactSyncNode
     private let qrLoginButtonNode: HighlightableButtonNode
+    private let qrLoginTitleNode: ImmediateTextNode
     private let proceedNode: SolidRoundedButtonNode
     
     private var qrOverlayNode: QrLoginOverlayNode?
@@ -427,9 +428,15 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         self.contactSyncNode = ContactSyncNode(theme: theme, strings: strings)
         
         self.qrLoginButtonNode = HighlightableButtonNode()
+        self.qrLoginButtonNode.displaysAsynchronously = false
         let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
         let qrButtonTitle = isChinese ? "使用二维码扫码登录" : "Log in by QR Code"
-        self.qrLoginButtonNode.setTitle(qrButtonTitle, with: Font.regular(16.0), with: theme.list.itemAccentColor, for: .normal)
+        self.qrLoginTitleNode = ImmediateTextNode()
+        self.qrLoginTitleNode.displaysAsynchronously = false
+        self.qrLoginTitleNode.maximumNumberOfLines = 1
+        self.qrLoginTitleNode.isUserInteractionEnabled = false
+        self.qrLoginTitleNode.attributedText = NSAttributedString(string: qrButtonTitle, font: Font.medium(15.0), textColor: theme.list.itemAccentColor)
+        self.qrLoginButtonNode.addSubnode(self.qrLoginTitleNode)
         self.qrLoginButtonNode.accessibilityTraits = [.button]
         self.qrLoginButtonNode.accessibilityLabel = qrButtonTitle
         self.qrLoginButtonNode.isHidden = account == nil
@@ -543,8 +550,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             self.titleNode,
             self.noticeNode,
             self.phoneAndCountryNode,
-            self.contactSyncNode,
-            self.qrLoginButtonNode
+            self.contactSyncNode
         ]
 
         for node in nodes {
@@ -573,8 +579,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             self.titleNode,
             self.noticeNode,
             self.phoneAndCountryNode,
-            self.contactSyncNode,
-            self.qrLoginButtonNode
+            self.contactSyncNode
         ]
         
         self.animationNode.layer.animateScale(from: 0.3, to: 1.0, duration: 0.3)
@@ -620,7 +625,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         }
         
         let titleInset: CGFloat = layout.size.width > 320.0 ? 18.0 : 0.0
-        let additionalBottomInset: CGFloat = layout.size.width > 320.0 ? 80.0 : 10.0
+        let additionalBottomInset: CGFloat = layout.size.width > 320.0 ? (self.account != nil ? 116.0 : 80.0) : (self.account != nil ? 44.0 : 10.0)
         
         self.titleNode.attributedText = NSAttributedString(string: self.account == nil ? self.strings.Login_NewNumber : self.strings.Login_PhoneTitle, font: Font.bold(28.0), textColor: self.theme.list.itemPrimaryTextColor)
         self.titleActivateAreaNode.accessibilityLabel = self.titleNode.attributedText?.string ?? ""
@@ -668,13 +673,6 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         } else {
             self.contactSyncNode.isHidden = true
         }
-        if self.account != nil {
-            self.qrLoginButtonNode.isHidden = false
-            let qrButtonSize = self.qrLoginButtonNode.measure(CGSize(width: maximumWidth, height: 40.0))
-            items.append(AuthorizationLayoutItem(node: self.qrLoginButtonNode, size: CGSize(width: max(qrButtonSize.width + 16.0, 180.0), height: max(qrButtonSize.height + 8.0, 34.0)), spacingBefore: AuthorizationLayoutItemSpacing(weight: 8.0, maxValue: 8.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: 0.0, maxValue: 0.0)))
-        } else {
-            self.qrLoginButtonNode.isHidden = true
-        }
 
         if layout.size.width > 320.0, !authorizationLayoutItemsFit(height: layout.size.height - insets.top - insets.bottom - additionalBottomInset, items: items) {
             items.removeFirst()
@@ -698,6 +696,26 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         }
         
         transition.updateFrame(node: self.proceedNode, frame: buttonFrame)
+        
+        if self.account != nil {
+            self.qrLoginButtonNode.isHidden = false
+            self.qrLoginButtonNode.alpha = 1.0
+            let qrTitleSize = self.qrLoginTitleNode.updateLayout(CGSize(width: bottomMaximumWidth - inset * 2.0, height: CGFloat.greatestFiniteMagnitude))
+            let qrButtonWidth = max(qrTitleSize.width + 24.0, 180.0)
+            let qrButtonHeight: CGFloat = 34.0
+            let qrButtonY = self.proceedNode.isHidden ? (layout.size.height - insets.bottom - qrButtonHeight - 6.0) : (buttonFrame.minY - qrButtonHeight - 8.0)
+            let qrButtonFrame = CGRect(
+                origin: CGPoint(x: bottomBandMinX + floorToScreenPixels((bottomBandWidth - qrButtonWidth) / 2.0), y: qrButtonY),
+                size: CGSize(width: qrButtonWidth, height: qrButtonHeight)
+            )
+            transition.updateFrame(node: self.qrLoginButtonNode, frame: qrButtonFrame)
+            transition.updateFrame(node: self.qrLoginTitleNode, frame: CGRect(
+                origin: CGPoint(x: floor((qrButtonWidth - qrTitleSize.width) / 2.0), y: floor((qrButtonHeight - qrTitleSize.height) / 2.0)),
+                size: qrTitleSize
+            ))
+        } else {
+            self.qrLoginButtonNode.isHidden = true
+        }
         
         self.animationNode.updateLayout(size: animationSize)
         
@@ -746,6 +764,10 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
                 self.debugAction()
             }
         }
+    }
+    
+    func openQrLogin() {
+        self.presentQrOverlay()
     }
     
     @objc private func qrLoginPressed() {
@@ -860,7 +882,9 @@ private final class QrLoginOverlayNode: ASDisplayNode {
     private let titleNode: ImmediateTextNode
     private let subtitleNode: ImmediateTextNode
     private let copyButton: HighlightableButtonNode
+    private let copyButtonTitleNode: ImmediateTextNode
     private let closeButton: HighlightableButtonNode
+    private let closeButtonTitleNode: ImmediateTextNode
     private let isChinese: Bool
     
     private var urlString: String?
@@ -907,22 +931,32 @@ private final class QrLoginOverlayNode: ASDisplayNode {
         )
         
         self.copyButton = HighlightableButtonNode()
-        self.copyButton.setTitle(
-            self.isChinese ? "复制登录链接 (tg://login)" : "Copy Login Link",
-            with: Font.medium(15.0),
-            with: theme.list.itemAccentColor,
-            for: .normal
+        self.copyButton.displaysAsynchronously = false
+        self.copyButtonTitleNode = ImmediateTextNode()
+        self.copyButtonTitleNode.displaysAsynchronously = false
+        self.copyButtonTitleNode.maximumNumberOfLines = 1
+        self.copyButtonTitleNode.isUserInteractionEnabled = false
+        self.copyButtonTitleNode.attributedText = NSAttributedString(
+            string: self.isChinese ? "复制登录链接 (tg://login)" : "Copy Login Link",
+            font: Font.medium(15.0),
+            textColor: theme.list.itemAccentColor
         )
+        self.copyButton.addSubnode(self.copyButtonTitleNode)
         self.copyButton.isEnabled = false
         self.copyButton.alpha = 0.5
         
         self.closeButton = HighlightableButtonNode()
-        self.closeButton.setTitle(
-            self.isChinese ? "关闭" : "Close",
-            with: Font.regular(16.0),
-            with: theme.list.itemSecondaryTextColor,
-            for: .normal
+        self.closeButton.displaysAsynchronously = false
+        self.closeButtonTitleNode = ImmediateTextNode()
+        self.closeButtonTitleNode.displaysAsynchronously = false
+        self.closeButtonTitleNode.maximumNumberOfLines = 1
+        self.closeButtonTitleNode.isUserInteractionEnabled = false
+        self.closeButtonTitleNode.attributedText = NSAttributedString(
+            string: self.isChinese ? "关闭" : "Close",
+            font: Font.regular(16.0),
+            textColor: theme.list.itemSecondaryTextColor
         )
+        self.closeButton.addSubnode(self.closeButtonTitleNode)
         
         super.init()
         
@@ -953,11 +987,18 @@ private final class QrLoginOverlayNode: ASDisplayNode {
             return
         }
         UIPasteboard.general.string = urlString
-        self.copyButton.setTitle(
-            self.isChinese ? "已复制链接 ✓" : "Copied Link ✓",
-            with: Font.medium(15.0),
-            with: self.theme.list.itemAccentColor,
-            for: .normal
+        self.copyButtonTitleNode.attributedText = NSAttributedString(
+            string: self.isChinese ? "已复制链接 ✓" : "Copied Link ✓",
+            font: Font.medium(15.0),
+            textColor: self.theme.list.itemAccentColor
+        )
+        let cardWidth = self.cardNode.bounds.width > 0.0 ? self.cardNode.bounds.width : 300.0
+        let copyTitleSize = self.copyButtonTitleNode.updateLayout(CGSize(width: cardWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
+        self.copyButtonTitleNode.frame = CGRect(
+            x: floor(((cardWidth - 32.0) - copyTitleSize.width) / 2.0),
+            y: floor((36.0 - copyTitleSize.height) / 2.0),
+            width: copyTitleSize.width,
+            height: copyTitleSize.height
         )
     }
     
@@ -965,11 +1006,18 @@ private final class QrLoginOverlayNode: ASDisplayNode {
         self.urlString = urlString
         self.copyButton.isEnabled = true
         self.copyButton.alpha = 1.0
-        self.copyButton.setTitle(
-            self.isChinese ? "复制登录链接 (tg://login)" : "Copy Login Link",
-            with: Font.medium(15.0),
-            with: self.theme.list.itemAccentColor,
-            for: .normal
+        self.copyButtonTitleNode.attributedText = NSAttributedString(
+            string: self.isChinese ? "复制登录链接 (tg://login)" : "Copy Login Link",
+            font: Font.medium(15.0),
+            textColor: self.theme.list.itemAccentColor
+        )
+        let cardWidth = self.cardNode.bounds.width > 0.0 ? self.cardNode.bounds.width : 300.0
+        let copyTitleSize = self.copyButtonTitleNode.updateLayout(CGSize(width: cardWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
+        self.copyButtonTitleNode.frame = CGRect(
+            x: floor(((cardWidth - 32.0) - copyTitleSize.width) / 2.0),
+            y: floor((36.0 - copyTitleSize.height) / 2.0),
+            width: copyTitleSize.width,
+            height: copyTitleSize.height
         )
     }
     
@@ -998,6 +1046,8 @@ private final class QrLoginOverlayNode: ASDisplayNode {
         let cardWidth: CGFloat = min(300.0, size.width - 40.0)
         let titleSize = self.titleNode.updateLayout(CGSize(width: cardWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
         let subtitleSize = self.subtitleNode.updateLayout(CGSize(width: cardWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
+        let copyTitleSize = self.copyButtonTitleNode.updateLayout(CGSize(width: cardWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
+        let closeTitleSize = self.closeButtonTitleNode.updateLayout(CGSize(width: cardWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
         let qrSize: CGFloat = 200.0
         let qrBgSize: CGFloat = 216.0
         let cardHeight = 20.0 + titleSize.height + 16.0 + qrBgSize + 14.0 + subtitleSize.height + 14.0 + 36.0 + 8.0 + 36.0 + 14.0
@@ -1021,10 +1071,13 @@ private final class QrLoginOverlayNode: ASDisplayNode {
         transition.updateFrame(node: self.subtitleNode, frame: CGRect(x: floor((cardWidth - subtitleSize.width) / 2.0), y: y, width: subtitleSize.width, height: subtitleSize.height))
         y += subtitleSize.height + 14.0
         
-        transition.updateFrame(node: self.copyButton, frame: CGRect(x: 16.0, y: y, width: cardWidth - 32.0, height: 36.0))
+        let buttonWidth = cardWidth - 32.0
+        transition.updateFrame(node: self.copyButton, frame: CGRect(x: 16.0, y: y, width: buttonWidth, height: 36.0))
+        transition.updateFrame(node: self.copyButtonTitleNode, frame: CGRect(x: floor((buttonWidth - copyTitleSize.width) / 2.0), y: floor((36.0 - copyTitleSize.height) / 2.0), width: copyTitleSize.width, height: copyTitleSize.height))
         y += 36.0 + 8.0
         
-        transition.updateFrame(node: self.closeButton, frame: CGRect(x: 16.0, y: y, width: cardWidth - 32.0, height: 36.0))
+        transition.updateFrame(node: self.closeButton, frame: CGRect(x: 16.0, y: y, width: buttonWidth, height: 36.0))
+        transition.updateFrame(node: self.closeButtonTitleNode, frame: CGRect(x: floor((buttonWidth - closeTitleSize.width) / 2.0), y: floor((36.0 - closeTitleSize.height) / 2.0), width: closeTitleSize.width, height: closeTitleSize.height))
     }
 }
 
