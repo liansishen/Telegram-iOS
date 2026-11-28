@@ -115,6 +115,28 @@ jobs:
               json.dump(config, f, indent=2)
           PY
 
+      - name: Patch rules_apple for unsigned device build
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          rules_file = Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
+          content = rules_file.read_text()
+          old = "    if platform_prerequisites.platform.is_device:"
+          new = '    if platform_prerequisites.platform.is_device and "sg_unsigned_compilation" not in features:'
+          count = content.count(old)
+          if count != 6:
+              raise SystemExit(f"Expected 6 occurrences in ios_rules.bzl, found {count}")
+          rules_file.write_text(content.replace(old, new))
+
+          bazelrc = Path(".bazelrc")
+          rc_text = bazelrc.read_text()
+          flag = "build --features=sg_unsigned_compilation\n"
+          if flag not in rc_text:
+              bazelrc.write_text(rc_text + "\n" + flag)
+          PY
+
       - name: Build unsigned IPA
         run: |
           set -euo pipefail
@@ -126,13 +148,12 @@ jobs:
           echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
           echo "CONFIGURATION=$CONFIGURATION" >> $GITHUB_ENV
 
-          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --overrideXcodeVersion \
             --cacheDir="${{ runner.temp }}/bazel-disk-cache" \
             build \
             --configurationPath="build-input/ci-configuration.json" \
-            --codesigningInformationPath="build-system/fake-codesigning" \
+            --xcodeManagedCodesigning \
             --disableProvisioningProfiles \
             --configuration="$CONFIGURATION" \
             --buildNumber="$BUILD_NUMBER" \
