@@ -140,9 +140,9 @@ jobs:
 
           bazelrc = Path(".bazelrc")
           rc_text = bazelrc.read_text()
-          flag = "build --features=sg_unsigned_compilation\n"
-          if flag not in rc_text:
-              bazelrc.write_text(rc_text + "\n" + flag)
+          flags = "build --features=sg_unsigned_compilation --features=disable_legacy_signing\n"
+          if flags not in rc_text:
+              bazelrc.write_text(rc_text + "\n" + flags)
           PY
 
       - name: Build unsigned IPA
