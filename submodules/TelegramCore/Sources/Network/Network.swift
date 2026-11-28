@@ -685,7 +685,10 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                 context.setExternalRecaptchaRequestVerification({ method, siteKey in
                     return MTSignal(generator: { subscriber in
                         let disposable = (externalRecaptchaRequestVerification(method, siteKey)
-                        |> filter { $0 != nil }
+                        |> map { token -> String in
+                            return token ?? "RECAPTCHA_TIMEOUT"
+                        }
+                        |> then(.single("RECAPTCHA_TIMEOUT"))
                         |> take(1)
                         |> timeout(15.0, queue: .mainQueue(), alternate: .single("RECAPTCHA_TIMEOUT"))).start(next: { token in
                             subscriber?.putNext(token)
