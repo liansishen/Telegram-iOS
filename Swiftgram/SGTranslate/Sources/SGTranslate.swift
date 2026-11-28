@@ -77,11 +77,46 @@ func sgGTranslate(text: String, fromLang: String? = nil, toLang: String) -> Sign
     }
 }
 
+func sgCustomAITranslate(text: String, fromLang: String? = nil, toLang: String) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
+    let settings = SGSimpleSettings.shared
+    return customAITranslate(
+        text: text,
+        fromLang: fromLang,
+        toLang: toLang,
+        apiUrl: settings.customTranslateApiUrl,
+        apiKey: settings.customTranslateApiKey,
+        model: settings.customTranslateModel,
+        customPrompt: settings.customTranslatePrompt
+    )
+    |> map { translatedText in
+        sgTranslationDebugSuccess(backend: .customAI, inputLength: text.count, outputLength: translatedText.count, fromLang: fromLang, toLang: toLang)
+        return (translatedText, [])
+    }
+    |> mapError { error in
+        sgTranslationDebugError(backend: .customAI, inputLength: text.count, fromLang: fromLang, toLang: toLang, error: error)
+        return .generic
+    }
+}
+
+func sgCustomAITranslate(texts: [(String, [MessageTextEntity])], toLang: String) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
+    return combineLatest(texts.map { text, _ in
+        sgCustomAITranslate(text: text, toLang: toLang)
+        |> map { $0 ?? ("", []) }
+    })
+}
+
 func sgWrappedTranslateSingle(text: String, toLang: String, `default`: Signal<(String, [MessageTextEntity])?, TranslationError>) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
     let backend = SGSimpleSettings.shared.translationBackendEnum
     switch backend {
     case .gtranslate:
         return sgGTranslate(text: text, toLang: toLang)
+    case .customAI:
+        return sgCustomAITranslate(text: text, toLang: toLang)
+        |> `catch` { error in
+            sgTranslationDebugError(backend: backend, inputLength: text.count, fromLang: nil, toLang: toLang, error: error)
+            sgTranslationDebugFallback(backend: backend, inputLength: text.count, fromLang: nil, toLang: toLang)
+            return sgGTranslate(text: text, toLang: toLang)
+        }
     case .system:
         guard let engineExperimentalInternalTranslationService else {
             sgTranslationDebugError(backend: backend, inputLength: text.count, fromLang: nil, toLang: toLang, error: "unavailable")
@@ -128,6 +163,13 @@ func sgWrappedTranslateMultiple(texts: [(String, [MessageTextEntity])], toLang: 
     switch backend {
     case .gtranslate:
         return sgGTranslate(texts: texts, toLang: toLang)
+    case .customAI:
+        return sgCustomAITranslate(texts: texts, toLang: toLang)
+        |> `catch` { error in
+            sgTranslationDebugError(backend: backend, inputLength: texts.reduce(0) { $0 + $1.0.count }, fromLang: nil, toLang: toLang, error: error)
+            sgTranslationDebugFallback(backend: backend, inputLength: texts.reduce(0) { $0 + $1.0.count }, fromLang: nil, toLang: toLang)
+            return sgGTranslate(texts: texts, toLang: toLang)
+        }
     case .system:
         guard let engineExperimentalInternalTranslationService else {
             sgTranslationDebugError(backend: backend, inputLength: texts.reduce(0) { $0 + $1.0.count }, fromLang: nil, toLang: toLang, error: "unavailable")
@@ -203,6 +245,14 @@ func sgTranslateRawText(account: Account, text: String, fromLang: String?, toLan
     let backend = SGSimpleSettings.shared.translationBackendEnum
     if forceGTranslate || backend == .gtranslate {
         return sgGTranslate(text: text, fromLang: fromLang, toLang: toLang)
+    }
+    if backend == .customAI {
+        return sgCustomAITranslate(text: text, fromLang: fromLang, toLang: toLang)
+        |> `catch` { error in
+            sgTranslationDebugError(backend: backend, inputLength: text.count, fromLang: fromLang, toLang: toLang, error: error)
+            sgTranslationDebugFallback(backend: backend, inputLength: text.count, fromLang: fromLang, toLang: toLang)
+            return sgGTranslate(text: text, fromLang: fromLang, toLang: toLang)
+        }
     }
     if backend == .system {
         guard let engineExperimentalInternalTranslationService else {

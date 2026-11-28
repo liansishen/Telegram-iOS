@@ -108,6 +108,7 @@ private enum SGBoolSetting: String {
     case videoControlsInFooter
     case combinedMediaViewer
     case hideAccountInNotifications
+    case disableAds
 }
 
 private enum SGOneFromManySetting: String {
@@ -129,6 +130,7 @@ private enum SGSliderSetting: String {
 private enum SGDisclosureLink: String {
     case contentSettings
     case languageSettings
+    case customTranslateSettings
 }
 
 private struct PeerNameColorScreenState: Equatable {
@@ -221,6 +223,7 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     
     entries.append(.header(id: id.count, section: .translation, text: strings.Localization_TranslateMessages.uppercased(), badge: nil))
     entries.append(.oneFromManySelector(id: id.count, section: .translation, settingName: .translationBackend, text: i18n("Settings.Translation.Backend", lang), value: i18n("Settings.Translation.Backend.\(SGSimpleSettings.shared.translationBackend)", lang), enabled: true))
+    entries.append(.disclosure(id: id.count, section: .translation, link: .customTranslateSettings, text: i18n("Settings.Translation.CustomAI.Title", lang)))
     if SGSimpleSettings.shared.translationBackendEnum != .gtranslate {
         entries.append(.notice(id: id.count, section: .translation, text: i18n("Settings.Translation.Backend.Notice", lang, "Settings.Translation.Backend.\(SGSimpleSettings.TranslationBackend.gtranslate.rawValue)".i18n(lang))))
     } else {
@@ -307,6 +310,7 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     
     id.increment(10000)
     entries.append(.header(id: id.count, section: .other, text: strings.Appearance_Other.uppercased(), badge: nil))
+    entries.append(.toggle(id: id.count, section: .other, settingName: .disableAds, value: SGSimpleSettings.shared.disableAds, text: i18n("Settings.DisableAds", lang), enabled: true))
     entries.append(.toggle(id: id.count, section: .other, settingName: .combinedMediaViewer, value: SGSimpleSettings.shared.combinedMediaViewer, text: i18n("Settings.CombinedMediaViewer", lang), enabled: true))
     entries.append(.notice(id: id.count, section: .other, text: i18n("Settings.CombinedMediaViewer.Notice", lang)))
     entries.append(.toggle(id: id.count, section: .other, settingName: .videoControlsInFooter, value: SGSimpleSettings.shared.videoControlsInFooter, text: i18n("Settings.videoControlsInFooter", lang), enabled: true))
@@ -535,6 +539,8 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
         case .hideAccountInNotifications:
             SGSimpleSettings.shared.hideAccountInNotifications = value
             SGSimpleSettings.shared.synchronizeShared()
+        case .disableAds:
+            SGSimpleSettings.shared.disableAds = value
         }
     }, updateSliderValue: { setting, value in
         switch (setting) {
@@ -689,6 +695,10 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
         switch (link) {
             case .languageSettings:
                 pushControllerImpl?(context.sharedContext.makeLocalizationListController(context: context))
+            case .customTranslateSettings:
+                pushControllerImpl?(sgCustomTranslateController(context: context, onBackendChanged: {
+                    simplePromise.set(true)
+                }))
             case .contentSettings:
                 let _ = (getSGSettingsURL(context: context) |> deliverOnMainQueue).start(next: { [weak context] url in
                     guard let strongContext = context else {

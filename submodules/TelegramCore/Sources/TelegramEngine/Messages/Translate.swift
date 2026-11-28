@@ -1,6 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import SGSimpleSettings
 internal import TelegramApi
 import MtProtoKit
 
@@ -923,6 +924,36 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
     
     switch text {
     case .empty, .plain:
+        if case let .translate(toLanguage, _, _) = mode, SGSimpleSettings.shared.translationBackendEnum == .customAI {
+            let plainText: String
+            if case let .plain(value, _) = text {
+                plainText = value
+            } else {
+                plainText = ""
+            }
+            if plainText.isEmpty {
+                return .single(TelegramAIComposeMessageResult(
+                    text: .plain(text: "", entities: []),
+                    diffRanges: []
+                ))
+            }
+            return sgCustomAITranslate(text: plainText, toLang: toLanguage)
+            |> `catch` { _ in
+                return sgGTranslate(text: plainText, toLang: toLanguage)
+            }
+            |> mapError { _ -> TelegramAIComposeMessageError in
+                return .generic
+            }
+            |> mapToSignal { result -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> in
+                guard let translated = result?.0 else {
+                    return .fail(.generic)
+                }
+                return .single(TelegramAIComposeMessageResult(
+                    text: .plain(text: translated, entities: []),
+                    diffRanges: []
+                ))
+            }
+        }
         let inputText: Api.TextWithEntities
         if case let .plain(text, entities) = text {
             inputText = .textWithEntities(Api.TextWithEntities.Cons_textWithEntities(text: text, entities: apiEntitiesFromMessageTextEntities(entities, associatedPeers: SimpleDictionary())))

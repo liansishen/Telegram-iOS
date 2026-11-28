@@ -1,6 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import SGSimpleSettings
 internal import TelegramApi
 
 private class AdMessagesHistoryContextImpl {
@@ -451,6 +452,10 @@ private class AdMessagesHistoryContextImpl {
 
         self.stateValue = State(interPostInterval: nil, messages: [])
 
+        if SGSimpleSettings.shared.disableAds {
+            return
+        }
+
         if messageId == nil {
             self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
             |> mapToSignal { cachedState -> Signal<State, NoError> in
@@ -477,6 +482,9 @@ private class AdMessagesHistoryContextImpl {
     }
     
     func activate() {
+        if SGSimpleSettings.shared.disableAds {
+            return
+        }
         if self.isActivated {
             return
         }
@@ -590,6 +598,9 @@ private class AdMessagesHistoryContextImpl {
     }
 
     func markAsSeen(opaqueId: Data) {
+        if SGSimpleSettings.shared.disableAds {
+            return
+        }
         let signal: Signal<Never, NoError> = self.account.network.request(Api.functions.messages.viewSponsoredMessage(randomId: Buffer(data: opaqueId)))
         |> `catch` { _ -> Signal<Api.Bool, NoError> in
             return .single(.boolFalse)

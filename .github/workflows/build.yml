@@ -1,109 +1,161 @@
-name: CI
+name: Build Unsigned IPA
 
 on:
-  # push:
-  #   branches: [ master ]
-
+  push:
+    branches: [ master ]
   workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        type: choice
+        default: release_arm64
+        options:
+          - release_arm64
+          - debug_arm64
+          - debug_sim_arm64
+      publish_release:
+        description: Also attach unsigned IPA to a GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: swiftgram-ios-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: xcode-27
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: "1"
+      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+      APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
 
     steps:
-      - uses: actions/checkout@v2
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
         with:
           submodules: 'recursive'
-          fetch-depth: '0'
+          fetch-depth: 1
 
-      - name: Set active Xcode path
+      - name: Select Xcode version
         run: |
-          XCODE_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["xcode"]);')
-          sudo xcode-select -s /Applications/Xcode_$XCODE_VERSION.app/Contents/Developer
+          XCODE_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          fi
+          xcodebuild -version
+          sw_vers
+          df -h
 
-      - name: Create canonical source directory
+      - name: Prepare macOS build dependencies
         run: |
-          set -x
-          sudo mkdir -p /Users/Shared
-          cp -R $GITHUB_WORKSPACE /Users/Shared/
-          mv /Users/Shared/$(basename $GITHUB_WORKSPACE) /Users/Shared/telegram-ios
+          set -euo pipefail
+          if ! command -v ccache >/dev/null 2>&1; then
+            brew install ccache
+          fi
+          ccache_bin="$(command -v ccache)"
+          sudo mkdir -p /usr/local/bin
+          if ! env PATH=/bin:/usr/bin:/usr/local/bin ccache --version >/dev/null 2>&1; then
+            sudo ln -sf "$ccache_bin" /usr/local/bin/ccache
+          fi
+          if ! env PATH=/bin:/usr/bin:/usr/local/bin sysctl -n hw.ncpu >/dev/null 2>&1; then
+            sudo ln -sf /usr/sbin/sysctl /usr/local/bin/sysctl
+          fi
+          env -i PATH=/bin:/usr/bin:/usr/local/bin ccache --version
+          env -i PATH=/bin:/usr/bin:/usr/local/bin sysctl -n hw.ncpu
+          xcodebuild -downloadComponent MetalToolchain || true
 
-      - name: Build the App
+      - name: Restore Bazel disk cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: sg-bazel-${{ inputs.configuration || 'release_arm64' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sg-bazel-${{ inputs.configuration || 'release_arm64' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            sg-bazel-${{ inputs.configuration || 'release_arm64' }}-
+
+      - name: Generate CI build configuration
         run: |
-          set -x
+          set -euo pipefail
+          mkdir -p build-input
+          python3 - <<'PY'
+          import json, os
 
-          # source code paths are included in the final binary, so we need to make them stable across builds
-          SOURCE_DIR=/Users/Shared/telegram-ios
+          config = json.load(open("build-system/template_minimal_development_configuration.json"))
+          appstore = json.load(open("build-system/appstore-configuration.json"))
 
-          # use canonical bazel root
-          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
+          api_id = os.environ.get("TELEGRAM_API_ID", "").strip()
+          api_hash = os.environ.get("TELEGRAM_API_HASH", "").strip()
+          if not api_id or not api_hash:
+              api_id = appstore["api_id"]
+              api_hash = appstore["api_hash"]
+              print("::notice::TELEGRAM_API_ID/HASH secrets not set; using fallback defaults from appstore-configuration.json.")
 
-          cd $SOURCE_DIR
+          bundle_id = os.environ.get("APP_BUNDLE_ID", "").strip() or "app.swiftgram.custom"
+          config.update({
+              "bundle_id": bundle_id,
+              "api_id": api_id,
+              "api_hash": api_hash,
+              "team_id": "0000000000",
+              "is_internal_build": "false",
+              "is_appstore_build": "false",
+              "appstore_id": "0",
+              "app_specific_url_scheme": "tg",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+              "sg_config": "",
+          })
+          with open("build-input/ci-configuration.json", "w") as f:
+              json.dump(config, f, indent=2)
+          PY
 
+      - name: Build unsigned IPA
+        run: |
+          set -euo pipefail
           BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
-
-          export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["app"]);')
-          export COMMIT_COUNT=$(git rev-list --count HEAD)
-          export COMMIT_COUNT="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
-          export BUILD_NUMBER="$COMMIT_COUNT"
-          echo "BUILD_NUMBER=$(echo $BUILD_NUMBER)" >> $GITHUB_ENV
-          echo "APP_VERSION=$(echo $APP_VERSION)" >> $GITHUB_ENV
+          APP_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["app"])')
+          BUILD_NUMBER="$((${{ github.run_number }} + $BUILD_NUMBER_OFFSET))"
+          CONFIGURATION="${{ inputs.configuration || 'release_arm64' }}"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
+          echo "CONFIGURATION=$CONFIGURATION" >> $GITHUB_ENV
 
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
-            --bazelUserRoot="$BAZEL_USER_ROOT" \
+            --overrideXcodeVersion \
+            --cacheDir="${{ runner.temp }}/bazel-disk-cache" \
             build \
-            --configurationPath="build-system/appstore-configuration.json" \
-            --codesigningInformationPath=build-system/fake-codesigning \
-            --configuration=release_arm64 \
-            --buildNumber="$BUILD_NUMBER"
+            --configurationPath="build-input/ci-configuration.json" \
+            --codesigningInformationPath="build-system/fake-codesigning" \
+            --disableProvisioningProfiles \
+            --configuration="$CONFIGURATION" \
+            --buildNumber="$BUILD_NUMBER" \
+            --outputBuildArtifactsPath="build/artifacts" \
+            --continueOnError
 
-          # collect ipa
-          OUTPUT_PATH="build/artifacts"
-          rm -rf "$OUTPUT_PATH"
-          mkdir -p "$OUTPUT_PATH"
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do
-            cp "$f" $OUTPUT_PATH/
-          done
+          test -f build/artifacts/Swiftgram.ipa
+          cp build/artifacts/Swiftgram.ipa "build/artifacts/Swiftgram-Custom-${CONFIGURATION}-${APP_VERSION}-unsigned.ipa"
+          ls -lh build/artifacts/
 
-          # collect dsym
-          mkdir -p build/DSYMs
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/*.dSYM; do
-            cp -R "$f" build/DSYMs/
-          done
-          zip -r "./$OUTPUT_PATH/Telegram.DSYMs.zip" build/DSYMs 1>/dev/null
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Swiftgram-Custom-${{ env.CONFIGURATION }}-unsigned-${{ env.BUILD_NUMBER }}
+          path: build/artifacts/Swiftgram-Custom-*.ipa
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish GitHub Release
+        if: inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ env.BUILD_NUMBER }}
-          release_name: Telegram ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
-          body: |
-            An unsigned build of Telegram for iOS ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
-          draft: false
-          prerelease: false
-
-      - name: Upload Release IPA
-        id: upload-release-ipa 
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: /Users/Shared/telegram-ios/build/artifacts/Telegram.ipa
-          asset_name: Telegram.ipa
-          asset_content_type: application/zip
-
-      - name: Upload Release DSYM
-        id: upload-release-dsym 
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: /Users/Shared/telegram-ios/build/artifacts/Telegram.DSYMs.zip
-          asset_name: Telegram.DSYMs.zip
-          asset_content_type: application/zip
+          name: Swiftgram Custom ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
+          body: Unsigned iOS build (${{ env.CONFIGURATION }}) with Custom AI Translation & AdBlock.
+          files: build/artifacts/Swiftgram-Custom-*.ipa

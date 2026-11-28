@@ -17,6 +17,9 @@ public func dismissSGProvidedSuggestion(suggestionId: String) {
 }
 
 public func getSGProvidedSuggestions(account: Account) -> Signal<Data?, NoError> {
+    if SGSimpleSettings.shared.disableAds {
+        return .single(nil)
+    }
     let key: PostboxViewKey = .preferences(keys: Set([PreferencesKeys.appConfiguration]))
 
     return combineLatest(account.postbox.combinedView(keys: [key]), sgDismissedSuggestionsPromise.get())

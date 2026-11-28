@@ -171,6 +171,11 @@ public class SGSimpleSettings {
         case duckyAppIconAvailable
         case transcriptionBackend
         case translationBackend
+        case customTranslateApiUrl
+        case customTranslateApiKey
+        case customTranslateModel
+        case customTranslatePrompt
+        case disableAds
         case translatorLogsExpiration
         case customAppBadge
         case canUseNY
@@ -238,6 +243,7 @@ public class SGSimpleSettings {
         case `default`
         case gtranslate
         case system
+        case customAI
         // Make sure to update TranslationConfiguration
     }
         
@@ -328,6 +334,11 @@ public class SGSimpleSettings {
         Keys.duckyAppIconAvailable.rawValue: true,
         Keys.transcriptionBackend.rawValue: TranscriptionBackend.default.rawValue,
         Keys.translationBackend.rawValue: TranslationBackend.default.rawValue,
+        Keys.customTranslateApiUrl.rawValue: "https://api.openai.com/v1/chat/completions",
+        Keys.customTranslateApiKey.rawValue: "",
+        Keys.customTranslateModel.rawValue: "gpt-4o-mini",
+        Keys.customTranslatePrompt.rawValue: "",
+        Keys.disableAds.rawValue: true,
         Keys.translatorLogsExpiration.rawValue: 0.0,
         Keys.customAppBadge.rawValue: "",
         Keys.canUseNY.rawValue: false,
@@ -601,6 +612,21 @@ public class SGSimpleSettings {
 
     @UserDefault(key: Keys.translationBackend.rawValue)
     public var translationBackend: String
+
+    @UserDefault(key: Keys.customTranslateApiUrl.rawValue)
+    public var customTranslateApiUrl: String
+
+    @UserDefault(key: Keys.customTranslateApiKey.rawValue)
+    public var customTranslateApiKey: String
+
+    @UserDefault(key: Keys.customTranslateModel.rawValue)
+    public var customTranslateModel: String
+
+    @UserDefault(key: Keys.customTranslatePrompt.rawValue)
+    public var customTranslatePrompt: String
+
+    @UserDefault(key: Keys.disableAds.rawValue)
+    public var disableAds: Bool
 
     @UserDefault(key: Keys.translatorLogsExpiration.rawValue)
     private var translatorLogsExpiration: Double
