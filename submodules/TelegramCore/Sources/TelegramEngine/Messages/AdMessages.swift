@@ -453,6 +453,7 @@ private class AdMessagesHistoryContextImpl {
         self.stateValue = State(interPostInterval: nil, messages: [])
 
         if SGSimpleSettings.shared.disableAds {
+            self.state.set(.single(State(interPostInterval: nil, messages: [])))
             return
         }
 
@@ -483,6 +484,7 @@ private class AdMessagesHistoryContextImpl {
     
     func activate() {
         if SGSimpleSettings.shared.disableAds {
+            self.state.set(.single(State(interPostInterval: nil, messages: [])))
             return
         }
         if self.isActivated {
