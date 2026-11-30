@@ -1,0 +1,155 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+
+    environment:
+      xcode: latest
+      groups:
+        - telegram_credentials
+      vars:
+        PYTHONUNBUFFERED: "1"
+        CONFIGURATION: "release_arm64"
+
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: master
+          include: true
+          source: true
+
+    scripts:
+      - name: Initialize git submodules
+        script: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1
+
+      - name: Prepare macOS build dependencies
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          sw_vers
+          sysctl -n hw.ncpu hw.memsize
+          df -h
+          if ! command -v ccache >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+          fi
+          ccache_bin="$(command -v ccache)"
+          sudo mkdir -p /usr/local/bin
+          if ! env PATH=/bin:/usr/bin:/usr/local/bin ccache --version >/dev/null 2>&1; then
+            sudo ln -sf "$ccache_bin" /usr/local/bin/ccache
+          fi
+          if ! env PATH=/bin:/usr/bin:/usr/local/bin sysctl -n hw.ncpu >/dev/null 2>&1; then
+            sudo ln -sf /usr/sbin/sysctl /usr/local/bin/sysctl
+          fi
+          env -i PATH=/bin:/usr/bin:/usr/local/bin ccache --version
+          env -i PATH=/bin:/usr/bin:/usr/local/bin sysctl -n hw.ncpu
+          xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Generate CI build configuration
+        script: |
+          set -euo pipefail
+          mkdir -p build-input
+          python3 - <<'PY'
+          import json, os
+
+          config = json.load(open("build-system/template_minimal_development_configuration.json"))
+          appstore = json.load(open("build-system/appstore-configuration.json"))
+
+          api_id = os.environ.get("TELEGRAM_API_ID", "").strip()
+          api_hash = os.environ.get("TELEGRAM_API_HASH", "").strip()
+          if api_id and api_hash:
+              print(f"Using custom TELEGRAM_API_ID from Codemagic environment (id_len={len(api_id)}, hash_len={len(api_hash)}).")
+          else:
+              api_id = appstore["api_id"]
+              api_hash = appstore["api_hash"]
+              print("WARNING: TELEGRAM_API_ID/HASH not set; using fallback defaults from appstore-configuration.json.")
+
+          bundle_id = os.environ.get("APP_BUNDLE_ID", "").strip() or "app.swiftgram.custom"
+          config.update({
+              "bundle_id": bundle_id,
+              "api_id": api_id,
+              "api_hash": api_hash,
+              "team_id": "0000000000",
+              "is_internal_build": "false",
+              "is_appstore_build": "false",
+              "appstore_id": "0",
+              "app_specific_url_scheme": "tg",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+              "sg_config": "",
+          })
+          with open("build-input/ci-configuration.json", "w") as f:
+              json.dump(config, f, indent=2)
+          PY
+
+      - name: Patch rules_apple and configure Bazel for unsigned device build
+        script: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+
+          rules_file = Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
+          content = rules_file.read_text()
+          old = (
+              "    if platform_prerequisites.platform.is_device:\n"
+              "        processor_partials.append(\n"
+              "            partials.provisioning_profile_partial("
+          )
+          new = (
+              '    if platform_prerequisites.platform.is_device and "sg_unsigned_compilation" not in features:\n'
+              "        processor_partials.append(\n"
+              "            partials.provisioning_profile_partial("
+          )
+          count = content.count(old)
+          if count != 6:
+              raise SystemExit(f"Expected 6 occurrences in ios_rules.bzl, found {count}")
+          rules_file.write_text(content.replace(old, new))
+
+          bazelrc = Path(".bazelrc")
+          rc_text = bazelrc.read_text()
+          extra_lines = [
+              "build --features=sg_unsigned_compilation --features=disable_legacy_signing",
+          ]
+          mem_bytes = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]).decode().strip())
+          print(f"Host RAM: {mem_bytes / (1024 ** 3):.1f} GiB")
+          if mem_bytes <= 12 * (1024 ** 3):
+              extra_lines.append("build --jobs=4")
+              extra_lines.append("build --worker_max_instances=SwiftCompile=2")
+          to_add = [line for line in extra_lines if line not in rc_text]
+          if to_add:
+              bazelrc.write_text(rc_text.rstrip() + "\n" + "\n".join(to_add) + "\n")
+          PY
+
+      - name: Build unsigned IPA
+        script: |
+          set -euo pipefail
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          APP_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["app"])')
+          BUILD_NUM_BASE="${BUILD_NUMBER:-1}"
+          FINAL_BUILD_NUMBER="$((BUILD_NUM_BASE + BUILD_NUMBER_OFFSET))"
+          CONFIG="${CONFIGURATION:-release_arm64}"
+          echo "Building Swiftgram ${APP_VERSION} (${FINAL_BUILD_NUMBER}) [${CONFIG}]"
+
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            build \
+            --configurationPath="build-input/ci-configuration.json" \
+            --xcodeManagedCodesigning \
+            --disableProvisioningProfiles \
+            --configuration="$CONFIG" \
+            --buildNumber="$FINAL_BUILD_NUMBER" \
+            --outputBuildArtifactsPath="build/artifacts" \
+            --continueOnError
+
+          test -f build/artifacts/Swiftgram.ipa
+          cp build/artifacts/Swiftgram.ipa "build/artifacts/Swiftgram-Custom-${CONFIG}-${APP_VERSION}-unsigned.ipa"
+          ls -lh build/artifacts/
+
+    artifacts:
+      - build/artifacts/Swiftgram-Custom-*.ipa
