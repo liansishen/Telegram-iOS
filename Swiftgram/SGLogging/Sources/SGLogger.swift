@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSignalKit
 import ManagedFile
+import SGAppGroupIdentifier
 
 private let queue = DispatchQueue(label: "app.swiftgram.ios.trace", qos: .utility)
 
@@ -38,13 +39,7 @@ public class SGLogger {
             return sharedLogger
         } else {
             print("SGLogger setup...")
-            guard let baseAppBundleId = Bundle.main.bundleIdentifier else {
-                print("Can't setup logger (1)!")
-                return SGLogger(rootPath: "", basePath: "")
-            }
-            let appGroupName = "group.\(baseAppBundleId)"
-            let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-            guard let appGroupUrl = maybeAppGroupUrl else {
+            guard let appGroupUrl = sgResolveAppGroupContainer(allowSandboxFallback: true)?.url else {
                 print("Can't setup logger (2)!")
                 return SGLogger(rootPath: "", basePath: "")
             }

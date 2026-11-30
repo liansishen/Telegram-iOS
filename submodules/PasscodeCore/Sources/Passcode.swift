@@ -124,9 +124,29 @@ final class PasscodeKeychain: PasscodeStorage {
             kSecAttrSynchronizable as String: false
         ]
         #if !os(macOS)
-        query[kSecAttrAccessGroup as String] = try account.hasPrefix("biometric.") ? self.environment.privateAccessGroup() : self.environment.sharedAccessGroup()
+        if account.hasPrefix("biometric.") {
+            if let group = try? self.environment.privateAccessGroup() {
+                query[kSecAttrAccessGroup as String] = group
+            } else if !self.environment.isMainApp {
+                throw PasscodeError.unavailable
+            }
+        } else {
+            query[kSecAttrAccessGroup as String] = try self.environment.sharedAccessGroup()
+        }
         #endif
         return query
+    }
+
+    private func performKeychainOperation(_ query: [String: Any], operation: ([String: Any]) -> OSStatus) -> OSStatus {
+        let status = operation(query)
+        #if !os(macOS)
+        if status == errSecMissingEntitlement, self.environment.isMainApp, query[kSecAttrAccessGroup as String] != nil {
+            var fallbackQuery = query
+            fallbackQuery.removeValue(forKey: kSecAttrAccessGroup as String)
+            return operation(fallbackQuery)
+        }
+        #endif
+        return status
     }
 
     private func service(_ account: String) throws -> String {
@@ -156,7 +176,10 @@ final class PasscodeKeychain: PasscodeStorage {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         if let context { query[kSecUseAuthenticationContext as String] = context }
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = self.performKeychainOperation(query) { activeQuery in
+            result = nil
+            return SecItemCopyMatching(activeQuery as CFDictionary, &result)
+        }
         if status == errSecItemNotFound { return nil }
         if status == errSecUserCanceled { throw PasscodeError.cancelled }
         guard status == errSecSuccess, let data = result as? Data else { throw PasscodeError.keychain(status) }
@@ -186,7 +209,9 @@ final class PasscodeKeychain: PasscodeStorage {
     func write(_ data: Data, account: String, biometric: Bool = false) throws {
         let query = try self.query(account)
         if !biometric {
-            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            let status = self.performKeychainOperation(query) { activeQuery in
+                SecItemUpdate(activeQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            }
             if status == errSecSuccess { return }
             guard status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
         }
@@ -202,7 +227,9 @@ final class PasscodeKeychain: PasscodeStorage {
         } else {
             insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         }
-        let status = SecItemAdd(insert as CFDictionary, nil)
+        let status = self.performKeychainOperation(insert) { activeQuery in
+            SecItemAdd(activeQuery as CFDictionary, nil)
+        }
         if biometric, status == errSecMissingEntitlement {
             throw PasscodeError.biometricsUnavailable
         }
@@ -210,7 +237,10 @@ final class PasscodeKeychain: PasscodeStorage {
     }
 
     func remove(_ account: String) throws {
-        let status = SecItemDelete(try self.query(account) as CFDictionary)
+        let query = try self.query(account)
+        let status = self.performKeychainOperation(query) { activeQuery in
+            SecItemDelete(activeQuery as CFDictionary)
+        }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
     }
 }

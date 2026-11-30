@@ -6,6 +6,7 @@ import SGDeviceToken
 import SGAPIToken
 
 import SGActionRequestHandlerSanitizer
+import SGAppGroupIdentifier
 import SGGHSettings
 import SGAPIWebSettings
 import SGLogging
@@ -318,17 +319,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     private let firebaseRequestVerificationSecretStream = Promise<[String: String]>([:])
     
+    private var resolvedAppGroupIdentifier: String?
+    private var pendingLaunchAlert: UIAlertController?
+
+    private func presentLaunchAlert(_ alert: UIAlertController) {
+        if self.window?.windowScene != nil {
+            self.window?.makeKeyAndVisible()
+            self.mainWindow?.presentNative(alert)
+        } else {
+            self.pendingLaunchAlert = alert
+        }
+    }
+
     private var urlSessions: [URLSession] = []
     private func urlSession(identifier: String) -> URLSession {
         if let existingSession = self.urlSessions.first(where: { $0.configuration.identifier == identifier }) {
             return existingSession
         }
-        
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
 
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
-        configuration.sharedContainerIdentifier = appGroupName
+        if let appGroupName = self.resolvedAppGroupIdentifier {
+            configuration.sharedContainerIdentifier = appGroupName
+        }
         configuration.isDiscretionary = false
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.urlSessions.append(session)
@@ -599,8 +611,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
         NSLog("[SG.Launch] Resolving app-group container") // MARK: Swiftgram
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-        NSLog("[SG.Launch] App-group container resolved: \(maybeAppGroupUrl != nil)") // MARK: Swiftgram
+        let resolvedAppGroupContainer = sgResolveAppGroupContainer(allowSandboxFallback: true)
+        self.resolvedAppGroupIdentifier = resolvedAppGroupContainer?.appGroupIdentifier
+        let maybeAppGroupUrl = resolvedAppGroupContainer?.url
+        NSLog("[SG.Launch] App-group container resolved: \(maybeAppGroupUrl != nil), fallback: \(resolvedAppGroupContainer?.isFallback ?? false), group: \(resolvedAppGroupContainer?.appGroupIdentifier ?? "none")") // MARK: Swiftgram
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
@@ -729,7 +743,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         )
         
         guard let appGroupUrl = maybeAppGroupUrl else {
-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+            self.presentLaunchAlert(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
             return true
         }
         
@@ -802,8 +816,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             alertController.addAction(UIAlertAction(title: "OK", style: .default, handler: { _ in
                 preconditionFailure()
             }))
-            self.window?.makeKeyAndVisible() // MARK: Swiftgram
-            self.mainWindow?.presentNative(alertController)
+            self.presentLaunchAlert(alertController) // MARK: Swiftgram
             
             return true
         }
@@ -1913,6 +1926,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         self.mainWindow?.updateDeviceMetrics()
         self.window?.makeKeyAndVisible()
+        if let pendingLaunchAlert = self.pendingLaunchAlert {
+            self.pendingLaunchAlert = nil
+            self.mainWindow?.presentNative(pendingLaunchAlert)
+        }
 
         for context in connectionOptions.urlContexts {
             let url = context.url
