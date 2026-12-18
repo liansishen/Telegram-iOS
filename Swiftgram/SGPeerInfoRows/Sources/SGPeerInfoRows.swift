@@ -4,6 +4,7 @@ import CountrySelectionUI
 import Foundation
 import UIKit
 import AccountContext
+import PeerInfoData
 import TelegramPresentationData
 import TelegramCore
 import TelegramStringFormatting

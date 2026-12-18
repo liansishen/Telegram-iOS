@@ -186,21 +186,23 @@ func settingsTabItemSignal(context: AccountContext, accountsAndPeers: Signal<((A
     }
 }
 
-/// Today's tab long-press menu source (`SettingsTabBarContextReferenceContentSource`): the tab item, the actions above it.
+/// Anchors the account switcher above the tab item or below the chat list's Settings button.
 final class SettingsTabContextReferenceContentSource: ContextReferenceContentSource {
     let keepInPlace: Bool = true
 
-    private let sourceView: ContextExtractedContentContainingView
+    private let sourceView: UIView
+    private let actionsPosition: ContextControllerReferenceViewInfo.ActionsPosition
 
-    init(sourceView: ContextExtractedContentContainingView) {
+    init(sourceView: UIView, actionsPosition: ContextControllerReferenceViewInfo.ActionsPosition) {
         self.sourceView = sourceView
+        self.actionsPosition = actionsPosition
     }
 
     func transitionInfo() -> ContextControllerReferenceViewInfo? {
         return ContextControllerReferenceViewInfo(
-            referenceView: self.sourceView.contentView,
+            referenceView: self.sourceView,
             contentAreaInScreenSpace: mainWindowScreenBounds,
-            actionsPosition: .top
+            actionsPosition: self.actionsPosition
         )
     }
 }

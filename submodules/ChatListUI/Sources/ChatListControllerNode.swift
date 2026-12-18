@@ -1617,7 +1617,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                         switch notice {
                         // MARK: Swiftgram
                         case let .sgUrl(id, _, _, url, needAuth, permanent):
-                            self.effectiveContainerNode.currentItemNode.interaction?.openSGAnnouncement(id, url, needAuth, permanent)
+                            self.effectiveContainerNode.currentItemNode.interaction?.openSGAnnouncement(context: self.context, id: id, url: url, needAuth: needAuth, permanent: permanent)
                         //
                         case .clearStorage:
                             self.effectiveContainerNode.currentItemNode.interaction?.openStorageManagement()

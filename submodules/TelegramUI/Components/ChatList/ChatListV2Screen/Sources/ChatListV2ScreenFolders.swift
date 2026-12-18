@@ -139,6 +139,8 @@ extension ChatListV2Screen {
                             return
                         }
                         switch notice {
+                        case let .sgUrl(id, _, _, url, needAuth, permanent):
+                            self.shared.currentPageData.interactionHost.interaction?.openSGAnnouncement(context: self.context, id: id, url: url, needAuth: needAuth, permanent: permanent)
                         case .clearStorage:
                             self.shared.currentPageData.interactionHost.interaction?.openStorageManagement()
                         case .setupPassword:

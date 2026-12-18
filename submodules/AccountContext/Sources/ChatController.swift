@@ -1164,6 +1164,8 @@ public enum PeerInfoAvatarUploadStatus {
 /// The Settings tab, today's (`PeerInfoScreenImpl(isSettings: true)`) or Settings v2's (`SettingsScreen`): the chat
 /// accepts a suggested photo through it (`TelegramRootController.accountSettingsController`).
 public protocol SettingsTabScreen: AnyObject {
+    /// Presents the account switcher from the chat list when Swiftgram hides the tab bar.
+    func tabBarItemContextActionRawUIView(sourceView: UIView, gesture: ContextGesture?)
     /// A suggested photo accepted as the account's photo.
     func acceptSuggestedPhoto(_ image: UIImage, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?)
     /// A suggested video (`video`: the media editor's video result, `values`: its values) or emoji avatar (`markup`).
@@ -1184,7 +1186,6 @@ public protocol PeerInfoScreen: ViewController {
     func activateEdit()
     func openEmojiStatusSetup()
     func openBirthdaySetup()
-    func tabBarItemContextActionRawUIView(sourceView: UIView, gesture: ContextGesture?)
     func toggleStorySelection(ids: [Int32], isSelected: Bool)
     func togglePaneIsReordering(isReordering: Bool)
     func cancelItemSelection()
